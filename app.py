@@ -153,7 +153,7 @@ def perf(I):
     return r
 
 # ---------- interface ----------
-tx = pd.read_csv(TX, parse_dates=['d']) if os.path.exists(TX) else pd.DataFrame(columns=['d', 'b', 's', 'n', 'q', 'sd', 'p', 'c', 'fx', 'k'])
+tx = st.session_state.get('tx', pd.DataFrame(columns=['d', 'b', 's', 'n', 'q', 'sd', 'p', 'c', 'fx', 'k']))
 with st.sidebar:
     st.header('Importar')
     bs = st.selectbox('Corretora', ['auto'] + BR, format_func=lambda x: 'Detetar automaticamente' if x == 'auto' else x)
@@ -163,9 +163,15 @@ with st.sidebar:
             n = read(f, bs)
             st.write(f'{f.name}: {len(n)} transações' if n else f'{f.name}: formato não reconhecido')
             tx = pd.concat([tx, pd.DataFrame(n)], ignore_index=True)
-        tx = tx.drop_duplicates(['d', 'b', 's', 'q', 'p', 'sd']).sort_values('d'); tx.to_csv(TX, index=False)
+        tx = tx.drop_duplicates(['d', 'b', 's', 'q', 'p', 'sd']).sort_values('d'); st.session_state.tx = tx
     if st.button('Apagar todas as transações'):
-        tx = tx.iloc[0:0]; tx.to_csv(TX, index=False)
+        tx = tx.iloc[0:0]; st.session_state.tx = tx
+    st.header('Cópia de segurança')
+    st.caption('Os dados ficam só nesta sessão do browser. Descarrega uma cópia para os recuperares depois.')
+    st.download_button('Descarregar cópia (.json)', json.dumps(dict(tx=json.loads(tx.to_json(orient='records', date_format='iso')), mp=st.session_state.get('mp', {}))), 'portfolio_backup.json', 'application/json')
+    bk = st.file_uploader('Restaurar cópia', type=['json'])
+    if bk and st.button('Restaurar'):
+        z = json.load(bk); tx = pd.DataFrame(z['tx']); tx['d'] = pd.to_datetime(tx['d']); st.session_state.tx = tx; st.session_state.mp = z['mp']
     st.header('Vista')
     fk = st.selectbox('Tipo', ['Ações + ETF', 'Ação', 'ETF'])
     fb = st.selectbox('Corretora', ['Todas'] + sorted(tx.b.unique()))
@@ -175,13 +181,13 @@ st.title('📈 Portfolio Tracker')
 if tx.empty: st.info('Importa os ficheiros das corretoras na barra lateral.'); st.stop()
 tx['d'] = pd.to_datetime(tx.d)
 
-mp = json.load(open(MP)) if os.path.exists(MP) else {}
+mp = dict(st.session_state.get('mp', {}))
 for s in tx.s.unique():
     if s not in mp: mp[s] = dict(y=resolve(s), k=tx[tx.s == s].k.iloc[0])
 with st.expander('Mapeamento símbolo → ticker Yahoo (corrige se algum preço faltar)'):
     ed = st.data_editor(pd.DataFrame([dict(simbolo=s, yahoo=v['y'], tipo=v['k']) for s, v in mp.items()]), hide_index=True,
                         column_config=dict(simbolo=st.column_config.TextColumn(disabled=True), tipo=st.column_config.SelectboxColumn(options=['Ação', 'ETF'])))
-    mp = {r.simbolo: dict(y=r.yahoo, k=r.tipo) for r in ed.itertuples()}; json.dump(mp, open(MP, 'w'))
+    mp = {r.simbolo: dict(y=r.yahoo, k=r.tipo) for r in ed.itertuples()}; st.session_state.mp = mp
 tx['y'] = tx.s.map(lambda s: mp[s]['y']); tx['k'] = tx.s.map(lambda s: mp[s]['k'])
 T = tx[((tx.k == fk) | (fk == 'Ações + ETF')) & ((tx.b == fb) | (fb == 'Todas'))].sort_values('d')
 if T.empty: st.warning('Sem transações para este filtro.'); st.stop()
